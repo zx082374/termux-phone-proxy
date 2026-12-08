@@ -24,24 +24,20 @@ read -r -p 'FRP 服务器公网 IP 或域名（不带协议和端口）: ' host
 read -r -p 'FRP 服务端口 [5443]: ' server_port
 server_port=${server_port:-5443}
 read -r -p 'SOCKS5 公网端口（不要复用已有设备端口）: ' proxy_port
-read -r -p '青龙面板公网端口（本地 5700；不要复用已有设备端口）: ' ql_port
 read -r -p "SOCKS5 段名 [socks5_$proxy_port]: " socks_name
 socks_name=${socks_name:-socks5_$proxy_port}
-read -r -p "青龙面板段名 [ql_$ql_port]: " ql_name
-ql_name=${ql_name:-ql_$ql_port}
 read -r -p '服务器已有的 FRP 令牌（输入可见）: ' token
 read -r -p '新设备的 SOCKS5 用户名: ' username
 read -r -p '新设备的 SOCKS5 密码（输入可见）: ' password
 
 valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
-if ! valid_port "$server_port" || ! valid_port "$proxy_port" || ! valid_port "$ql_port" ||
-   [[ "$server_port" == "$proxy_port" || "$server_port" == "$ql_port" || "$proxy_port" == "$ql_port" ]]; then
-    echo '端口须在 1–65535 之间，三个端口不能重复。未换源。'
+if ! valid_port "$server_port" || ! valid_port "$proxy_port" ||
+   [[ "$server_port" == "$proxy_port" ]]; then
+    echo '端口须在 1–65535 之间，服务端口和 SOCKS5 公网端口须不同。未换源。'
     exit 1
 fi
-if [[ ! "$socks_name" =~ ^[A-Za-z0-9_-]{1,64}$ || ! "$ql_name" =~ ^[A-Za-z0-9_-]{1,64}$ ||
-      "$socks_name" == "$ql_name" || "${socks_name,,}" == common || "${ql_name,,}" == common ]]; then
-    echo '段名仅允许字母数字、下划线、短横线，不得重复或使用 common。未换源。'
+if [[ ! "$socks_name" =~ ^[A-Za-z0-9_-]{1,64}$ || "${socks_name,,}" == common ]]; then
+    echo '段名须为 1–64 位，仅允许字母数字、下划线、短横线，且不得使用 common。未换源。'
     exit 1
 fi
 if [[ ! "$host" =~ ^[A-Za-z0-9.:-]+$ || ! "$token" =~ ^[A-Za-z0-9_.:/+@=~-]+$ ]]; then
@@ -141,12 +137,6 @@ type = tcp
 local_ip = 127.0.0.1
 local_port = 1080
 remote_port = $proxy_port
-
-[$ql_name]
-type = tcp
-local_ip = 127.0.0.1
-local_port = 5700
-remote_port = $ql_port
 EOF
 printf '%s\n%s\n' "$username" "$password" > "$stage/app/socks.credentials"
 unset password token
@@ -230,6 +220,5 @@ chmod 700 "$boot"
 printf '\n[5/5] 启动后台 SOCKS5 + FRP\n'
 bash "$app/run.sh" start
 printf '代理客户端：SOCKS5，%s:%s\n' "$host" "$proxy_port"
-printf '青龙面板映射：服务器端口 %s → 手机本地 5700；请限制可访问的来源。\n' "$ql_port"
 printf '看日志：bash ~/phone-proxy/run.sh status\n'
 printf '开机自启还需安装同来源的 Termux:Boot，并打开一次。\n'
