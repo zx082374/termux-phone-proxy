@@ -266,10 +266,6 @@ printf '\n[5/5] 启动后台 SOCKS5 + FRP\n'
 bash "$app/run.sh" start
 printf '代理客户端：SOCKS5，%s:%s\n' "$host" "$proxy_port"
 printf '看日志：bash ~/phone-proxy/run.sh status\n'
-printf '下次打开 Termux 的新 Bash 登录会话将自动启动。无需 Termux:Boot。\n'
-printf '若系统提供“自启动”或“允许后台活动”开关，请在手机设置中按需开启。\n'
-if ! /system/bin/am start -a android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS >/dev/null 2>&1; then
-    printf '请手动进入系统设置 → 应用 → Termux → 电池，选择“不受限制”（名称因手机而异）。\n'
-else
-    printf '已请求打开电池优化设置，请手动允许 Termux 忽略电池优化。\n'
-fi
+printf '请手动打开手机设置 → 应用 → Termux → 电池，选择“不受限制”或“不优化”（名称因手机而异）。\n'
+printf '打开“允许后台活动”或“自启动”开关。\n'
+printf '防止“一键清理”关闭 Termux：打开最近任务，长按 Termux 卡片，点小锁图标。\n'
