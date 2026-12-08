@@ -20,6 +20,19 @@ if [[ -e "$app" || -L "$app" || -e "$boot" || -L "$boot" ]]; then
     exit 1
 fi
 
+login_profile="$HOME/.profile"
+for candidate in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+    if [[ -f "$candidate" && -r "$candidate" ]]; then
+        login_profile=$candidate
+        break
+    fi
+done
+if [[ -L "$login_profile" ]] ||
+   [[ -e "$login_profile" && ( ! -f "$login_profile" || ! -r "$login_profile" || ! -w "$login_profile" ) ]]; then
+    printf '登录配置不可安全修改：%s\n' "$login_profile" >&2
+    exit 1
+fi
+
 read_setting() {
     local target=$1 prompt=$2 default=${3-} value
     while true; do
@@ -138,7 +151,7 @@ git -C "$stage/src" checkout -q --detach "$commit"
 make -C "$stage/src" CC=clang LIBS=-pthread
 install -m 700 "$stage/src/microsocks" "$stage/app/microsocks"
 
-printf '\n[4/5] 生成并校验配置；注册 Termux:Boot 脚本\n'
+printf '\n[4/5] 生成并校验配置；设置终端登录启动\n'
 cat > "$stage/app/frpc.ini" <<EOF
 [common]
 server_addr = $host
@@ -224,20 +237,39 @@ case ${1:-start} in
     *) echo "用法：bash $HOME/phone-proxy/run.sh start|status|stop"; exit 2 ;;
 esac
 RUNNER
-cat > "$stage/boot.sh" <<'BOOT'
-#!/data/data/com.termux/files/usr/bin/bash
-exec bash "$HOME/phone-proxy/run.sh" start >> "$HOME/phone-proxy/boot.log" 2>&1
-BOOT
+cat > "$stage/login-hook.sh" <<'LOGIN_HOOK'
+
+# phone-proxy: start on Termux login
+case $- in
+    *i*)
+        if [ -f "$HOME/phone-proxy/run.sh" ]; then
+            bash "$HOME/phone-proxy/run.sh" start >> "$HOME/phone-proxy/login.log" 2>&1 ||
+                printf '%s\n' '代理未启动；请查看 ~/phone-proxy/login.log。' >&2
+        fi
+        ;;
+esac
+LOGIN_HOOK
 bash -n "$stage/app/run.sh"
-bash -n "$stage/boot.sh"
+bash -n "$stage/login-hook.sh"
 chmod 700 "$stage/app/run.sh"
-mkdir -p "$HOME/.termux/boot"
+if ! grep -Fxq '# phone-proxy: start on Termux login' "$login_profile" 2>/dev/null; then
+    if [[ -f "$login_profile" ]]; then
+        backup=$(mktemp "$login_profile.phone-proxy-bak.XXXXXX")
+        cp -- "$login_profile" "$backup"
+        printf '原登录配置备份：%s\n' "$backup"
+    fi
+    cat "$stage/login-hook.sh" >> "$login_profile"
+fi
 mv -T -- "$stage/app" "$app"
-(set -C; cat "$stage/boot.sh" > "$boot")
-chmod 700 "$boot"
 
 printf '\n[5/5] 启动后台 SOCKS5 + FRP\n'
 bash "$app/run.sh" start
 printf '代理客户端：SOCKS5，%s:%s\n' "$host" "$proxy_port"
 printf '看日志：bash ~/phone-proxy/run.sh status\n'
-printf '开机自启还需安装同来源的 Termux:Boot，并打开一次。\n'
+printf '下次打开 Termux 的新 Bash 登录会话将自动启动。无需 Termux:Boot。\n'
+printf '若系统提供“自启动”或“允许后台活动”开关，请在手机设置中按需开启。\n'
+if ! /system/bin/am start -a android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS >/dev/null 2>&1; then
+    printf '请手动进入系统设置 → 应用 → Termux → 电池，选择“不受限制”（名称因手机而异）。\n'
+else
+    printf '已请求打开电池优化设置，请手动允许 Termux 忽略电池优化。\n'
+fi
