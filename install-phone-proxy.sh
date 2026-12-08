@@ -20,15 +20,31 @@ if [[ -e "$app" || -L "$app" || -e "$boot" || -L "$boot" ]]; then
     exit 1
 fi
 
-read -r -p 'FRP 服务器公网 IP 或域名（不带协议和端口）: ' host
-read -r -p 'FRP 服务端口 [5443]: ' server_port
-server_port=${server_port:-5443}
-read -r -p 'SOCKS5 公网端口（不要复用已有设备端口）: ' proxy_port
-read -r -p "SOCKS5 段名 [socks5_$proxy_port]: " socks_name
-socks_name=${socks_name:-socks5_$proxy_port}
-read -r -p '服务器已有的 FRP 令牌（输入可见）: ' token
-read -r -p '新设备的 SOCKS5 用户名: ' username
-read -r -p '新设备的 SOCKS5 密码（输入可见）: ' password
+read_setting() {
+    local target=$1 prompt=$2 default=${3-} value
+    while true; do
+        if ! read -r -p "$prompt: " value; then
+            printf '\n输入已结束，未换源或安装。\n' >&2
+            return 1
+        fi
+        if [[ -z "$value" ]]; then
+            value=$default
+        fi
+        if [[ -n "$value" ]]; then
+            printf -v "$target" '%s' "$value"
+            return 0
+        fi
+        printf '%s为必填项，请重新输入。\n' "$prompt" >&2
+    done
+}
+
+read_setting host 'FRP 服务器公网 IP 或域名（不带协议和端口）'
+read_setting server_port 'FRP 服务端口 [5443]' 5443
+read_setting proxy_port 'SOCKS5 公网端口（不要复用已有设备端口）'
+read_setting socks_name 'SOCKS5 段名（必填）'
+read_setting token '服务器已有的 FRP 令牌（输入可见）'
+read_setting username '新设备的 SOCKS5 用户名'
+read_setting password '新设备的 SOCKS5 密码（输入可见）'
 
 valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
 if ! valid_port "$server_port" || ! valid_port "$proxy_port" ||
@@ -77,7 +93,10 @@ mv -f -- "$source_tmp" "$source_file"
 source_tmp=''
 
 printf '\n[2/5] 安装依赖（编译器下载可能较慢）\n'
-apt -o 'Dir::Etc::sourceparts=-' install -y ca-certificates curl openssl tar tmux git clang make
+# 自动确认安装；遇到已修改的 dpkg 配置文件时保留本机版本。
+DEBIAN_FRONTEND=noninteractive apt -o 'Dir::Etc::sourceparts=-' \
+    -o 'Dpkg::Options::=--force-confold' \
+    install -y ca-certificates curl openssl tar tmux git clang make
 if ! curl --version >/dev/null; then
     echo 'curl 自检失败。如果是旧 Termux 软件包版本不一致，先执行 apt full-upgrade，再重跑。'
     exit 1
@@ -89,32 +108,32 @@ archive="$stage/frp.tar.gz"
 repo='https://github.com/rofl0r/microsocks.git'
 url="https://github.com/fatedier/frp/releases/download/v$version/frp_${version}_android_arm64.tar.gz"
 found=0
-for mirror in gh-proxy.com ghfast.top; do
-    echo "FRP：尝试 $mirror"
-    if curl -q -fL --connect-timeout 10 --max-time 120 -o "$archive" "https://$mirror/$url" &&
+for prefix in https://gh-proxy.com/ https://ghfast.top/ ''; do
+    echo "FRP：尝试 ${prefix:-GitHub 直连}"
+    if curl -q -fL --connect-timeout 10 --max-time 120 -o "$archive" "${prefix}${url}" &&
        printf '%s  %s\n' "$frp_sha" "$archive" | sha256sum -c -; then
         found=1
         break
     fi
 done
-(( found )) || { echo '两个加速器均未取得可校验的 FRP 文件，停止。'; exit 1; }
+(( found )) || { echo '两个加速器和 GitHub 直连均未取得校验匹配的 FRP 文件，停止。'; exit 1; }
 tar -xzf "$archive" -C "$stage/app" --strip-components=1 --wildcards '*/frpc'
 chmod 700 "$stage/app/frpc"
 "$stage/app/frpc" --version
 
 git -C "$stage/src" init -q
 found=0
-for mirror in gh-proxy.com ghfast.top; do
-    echo "microsocks：尝试 $mirror"
+for prefix in https://gh-proxy.com/ https://ghfast.top/ ''; do
+    echo "microsocks：尝试 ${prefix:-GitHub 直连}"
     if GIT_TERMINAL_PROMPT=0 timeout 120s git -C "$stage/src" \
         -c http.followRedirects=false -c fetch.fsckObjects=true \
-        fetch --depth 1 "https://$mirror/$repo" "$commit" &&
+        fetch --depth 1 "${prefix}${repo}" "$commit" &&
        [[ $(git -C "$stage/src" rev-parse FETCH_HEAD) == "$commit" ]]; then
         found=1
         break
     fi
 done
-(( found )) || { echo '两个加速器均未取得指定的 microsocks 提交，停止。'; exit 1; }
+(( found )) || { echo '两个加速器和 GitHub 直连均未取得指定的 microsocks 提交，停止。'; exit 1; }
 git -C "$stage/src" checkout -q --detach "$commit"
 make -C "$stage/src" CC=clang LIBS=-pthread
 install -m 700 "$stage/src/microsocks" "$stage/app/microsocks"
