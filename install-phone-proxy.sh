@@ -24,11 +24,9 @@ read -r -p 'FRP 服务器公网 IP 或域名（不带协议和端口）: ' host
 read -r -p 'FRP 服务端口 [5443]: ' server_port
 server_port=${server_port:-5443}
 read -r -p '新设备独占的代理公网端口（不要复用已有设备端口）: ' proxy_port
-read -r -s -p '服务器已有的 FRP 令牌: ' token
-printf '\n'
+read -r -p '服务器已有的 FRP 令牌（输入可见）: ' token
 read -r -p '新设备的 SOCKS5 用户名: ' username
-read -r -s -p '新设备的 SOCKS5 密码（至少 16 位）: ' password
-printf '\n'
+read -r -p '新设备的 SOCKS5 密码（输入可见，至少 16 位）: ' password
 
 valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
 if [[ ! "$host" =~ ^[A-Za-z0-9.:-]+$ || -z "$token" || "$token" =~ [[:cntrl:]] ||
