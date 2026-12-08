@@ -23,16 +23,33 @@ fi
 read -r -p 'FRP 服务器公网 IP 或域名（不带协议和端口）: ' host
 read -r -p 'FRP 服务端口 [5443]: ' server_port
 server_port=${server_port:-5443}
-read -r -p '新设备独占的代理公网端口（不要复用已有设备端口）: ' proxy_port
+read -r -p 'SOCKS5 公网端口（不要复用已有设备端口）: ' proxy_port
+read -r -p '青龙面板公网端口（本地 5700；不要复用已有设备端口）: ' ql_port
+read -r -p "SOCKS5 段名 [socks5_$proxy_port]: " socks_name
+socks_name=${socks_name:-socks5_$proxy_port}
+read -r -p "青龙面板段名 [ql_$ql_port]: " ql_name
+ql_name=${ql_name:-ql_$ql_port}
 read -r -p '服务器已有的 FRP 令牌（输入可见）: ' token
 read -r -p '新设备的 SOCKS5 用户名: ' username
-read -r -p '新设备的 SOCKS5 密码（输入可见，至少 16 位）: ' password
+read -r -p '新设备的 SOCKS5 密码（输入可见）: ' password
 
 valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
-if [[ ! "$host" =~ ^[A-Za-z0-9.:-]+$ || -z "$token" || "$token" =~ [[:cntrl:]] ||
-      ! "$username" =~ ^[A-Za-z0-9_-]{1,64}$ || ! "$password" =~ ^[A-Za-z0-9_-]{16,64}$ ]] ||
-   ! valid_port "$server_port" || ! valid_port "$proxy_port" || [[ "$server_port" == "$proxy_port" ]]; then
-    echo '输入格式不符，未换源。端口须有效且不同；账号和密码仅允许字母数字、下划线、短横线。'
+if ! valid_port "$server_port" || ! valid_port "$proxy_port" || ! valid_port "$ql_port" ||
+   [[ "$server_port" == "$proxy_port" || "$server_port" == "$ql_port" || "$proxy_port" == "$ql_port" ]]; then
+    echo '端口须在 1–65535 之间，三个端口不能重复。未换源。'
+    exit 1
+fi
+if [[ ! "$socks_name" =~ ^[A-Za-z0-9_-]{1,64}$ || ! "$ql_name" =~ ^[A-Za-z0-9_-]{1,64}$ ||
+      "$socks_name" == "$ql_name" || "${socks_name,,}" == common || "${ql_name,,}" == common ]]; then
+    echo '段名仅允许字母数字、下划线、短横线，不得重复或使用 common。未换源。'
+    exit 1
+fi
+if [[ ! "$host" =~ ^[A-Za-z0-9.:-]+$ || ! "$token" =~ ^[A-Za-z0-9_.:/+@=~-]+$ ]]; then
+    echo '服务器地址或 FRP 令牌格式不符；令牌请填单行且不含空格。未换源。'
+    exit 1
+fi
+if [[ ! "$username" =~ ^[A-Za-z0-9_-]{1,64}$ || ! "$password" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+    echo '账号和密码须为 1–64 位，只能用字母数字、下划线、短横线。未换源。'
     exit 1
 fi
 
@@ -107,31 +124,33 @@ make -C "$stage/src" CC=clang LIBS=-pthread
 install -m 700 "$stage/src/microsocks" "$stage/app/microsocks"
 
 printf '\n[4/5] 生成并校验配置；注册 Termux:Boot 脚本\n'
-toml_escape() {
-    local value=$1
-    value=${value//\\/\\\\}
-    value=${value//\"/\\\"}
-    printf '%s' "$value"
-}
-cat > "$stage/app/frpc.toml" <<EOF
-serverAddr = "$(toml_escape "$host")"
-serverPort = $server_port
-loginFailExit = false
+cat > "$stage/app/frpc.ini" <<EOF
+[common]
+server_addr = $host
+server_port = $server_port
+token = $token
+heartbeat_interval = 5
+heartbeat_timeout = 30
+retry_count = 0
+retry_interval = 3
+login_fail_exit = false
+tcp_keepalive = true
 
-[auth]
-method = "token"
-token = "$(toml_escape "$token")"
+[$socks_name]
+type = tcp
+local_ip = 127.0.0.1
+local_port = 1080
+remote_port = $proxy_port
 
-[[proxies]]
-name = "socks5_$proxy_port"
-type = "tcp"
-localIP = "127.0.0.1"
-localPort = 1080
-remotePort = $proxy_port
+[$ql_name]
+type = tcp
+local_ip = 127.0.0.1
+local_port = 5700
+remote_port = $ql_port
 EOF
 printf '%s\n%s\n' "$username" "$password" > "$stage/app/socks.credentials"
 unset password token
-"$stage/app/frpc" verify -c "$stage/app/frpc.toml"
+"$stage/app/frpc" verify -c "$stage/app/frpc.ini"
 
 cat > "$stage/app/run.sh" <<'RUNNER'
 #!/data/data/com.termux/files/usr/bin/bash
@@ -149,7 +168,7 @@ case ${1:-start} in
         ;;
     frp)
         while true; do
-            ./frpc -c frpc.toml || true
+            ./frpc -c frpc.ini || true
             sleep 5
         done
         ;;
@@ -158,7 +177,7 @@ case ${1:-start} in
             echo 'phone_proxy 已启动；不会重复启动。'
             exit 0
         fi
-        ./frpc verify -c frpc.toml
+        ./frpc verify -c frpc.ini
         if timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/1080' 2>/dev/null; then
             echo '本地 1080 已有监听者；没有启动第二套代理。'
             exit 1
@@ -211,5 +230,6 @@ chmod 700 "$boot"
 printf '\n[5/5] 启动后台 SOCKS5 + FRP\n'
 bash "$app/run.sh" start
 printf '代理客户端：SOCKS5，%s:%s\n' "$host" "$proxy_port"
+printf '青龙面板映射：服务器端口 %s → 手机本地 5700；请限制可访问的来源。\n' "$ql_port"
 printf '看日志：bash ~/phone-proxy/run.sh status\n'
 printf '开机自启还需安装同来源的 Termux:Boot，并打开一次。\n'
