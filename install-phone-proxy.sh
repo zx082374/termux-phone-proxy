@@ -243,8 +243,11 @@ cat > "$stage/login-hook.sh" <<'LOGIN_HOOK'
 case $- in
     *i*)
         if [ -f "$HOME/phone-proxy/run.sh" ]; then
-            bash "$HOME/phone-proxy/run.sh" start >> "$HOME/phone-proxy/login.log" 2>&1 ||
+            if bash "$HOME/phone-proxy/run.sh" start >> "$HOME/phone-proxy/login.log" 2>&1; then
+                printf '%s\n' '代理后台已启动或已在运行。'
+            else
                 printf '%s\n' '代理未启动；请查看 ~/phone-proxy/login.log。' >&2
+            fi
         fi
         ;;
 esac
